@@ -1,0 +1,54 @@
+name: Run Database Updates
+
+# Trigger the workflow manually or on push to main
+on:
+  workflow_dispatch: # Allows you to click a "Run" button in GitHub UI
+  push:
+    branches:
+      - main
+
+jobs:
+  update-database:
+    runs-on: ubuntu-latest
+    
+    steps:
+      # 1. Check out your repository code
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      # 2. Install the PostgreSQL Client on the Runner
+      # We need 'psql' to run the SQL command.
+      - name: Install PostgreSQL Client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      # 3. Configure the SSH Key
+      - name: Setup SSH Key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.BASTION_SSH_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          # Add the Bastion host to known_hosts to avoid "Are you sure?" prompt
+          ssh-keyscan -H ${{ secrets.BASTION_HOST }} >> ~/.ssh/known_hosts
+
+      # 4. Open the SSH Tunnel
+      # This creates a bridge: Localhost:5433 -> Bastion -> RDS:5432
+      - name: Start SSH Tunnel
+        run: |
+          ssh -i ~/.ssh/id_rsa -f -N -L 5433:${{ secrets.RDS_ENDPOINT }}:5432 ${{ secrets.BASTION_USER }}@${{ secrets.BASTION_HOST }}
+          echo "Tunnel started on port 5433"
+          sleep 5 # Wait a few seconds for the connection to establish
+
+      # 5. Run the SQL Command
+      # We connect to 127.0.0.1 (localhost) on port 5433
+      - name: Execute SQL Command
+        env:
+          PGPASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          psql \
+            -h 127.0.0.1 \
+            -p 5433 \
+            -U ${{ secrets.DB_USER }} \
+            -d ${{ secrets.DB_NAME }} \
+            -c "SELECT version(); SELECT current_date;"
